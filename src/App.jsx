@@ -1,13 +1,82 @@
-import { useState } from 'react'
-import {
-  Home, Search, PlusSquare, Heart, User, MessageCircle,
-  Compass, Bell, Image, X, Menu
-} from 'lucide-react'
 
-export default function App() {
+          
+   import { useEffect, useState } from 'react'
+import {
+  Home, Search, PlusSquare, User, MessageCircle,
+  Compass, Bell, Image, X, LogOut, Trash2
+} from 'lucide-react'
+import { supabase } from './supabase'
+
+function timeAgo(d) {
+  const s = Math.floor((Date.now() - new Date(d)) / 1000)
+  if (s < 60) return 'just now'
+  if (s < 3600) return Math.floor(s / 60) + 'm ago'
+  if (s < 86400) return Math.floor(s / 3600) + 'h ago'
+  return Math.floor(s / 86400) + 'd ago'
+}
+
+function Auth() {
+  const [mode, setMode] = useState('login')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [username, setUsername] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+
+  async function submit(e) {
+    e.preventDefault()
+    setBusy(true); setErr(''); setMsg('')
+    if (mode === 'signup') {
+      const { data, error } = await supabase.auth.signUp({
+        email, password, options: { data: { username: username.trim() } }
+      })
+      if (error) setErr(error.message)
+      else if (!data.session) setMsg('Account ban gaya! Email check karke confirm karein, phir login karein.')
+    } else {
+      const { error } = await supabase.auth.signInWithPassword({ email, password })
+      if (error) setErr(error.message)
+    }
+    setBusy(false)
+  }
+
+  return (
+    <div className="auth-wrap">
+      <form className="auth-card" onSubmit={submit}>
+        <h1 className="logo">VYRO<span>.</span></h1>
+        <p className="tagline">Connect. Create. Share.</p>
+        {mode === 'signup' && (
+          <input className="field" placeholder="Username" value={username}
+            onChange={(e) => setUsername(e.target.value)} required minLength={3} />
+        )}
+        <input className="field" type="email" placeholder="Email" value={email}
+          onChange={(e) => setEmail(e.target.value)} required />
+        <input className="field" type="password" placeholder="Password (min 6)" value={password}
+          onChange={(e) => setPassword(e.target.value)} required minLength={6} />
+        {err && <p className="error-text">{err}</p>}
+        {msg && <p className="ok-text">{msg}</p>}
+        <button className="primary-btn full" disabled={busy}>
+          {busy ? 'Please wait...' : mode === 'login' ? 'Login' : 'Sign Up'}
+        </button>
+        <button type="button" className="ghost-btn"
+          onClick={() => { setMode(mode === 'login' ? 'signup' : 'login'); setErr(''); setMsg('') }}>
+          {mode === 'login' ? 'Naya account banayein' : 'Pehle se account hai? Login'}
+        </button>
+      </form>
+    </div>
+  )
+}
+
+function Main({ session }) {
   const [active, setActive] = useState('Home')
   const [showCreate, setShowCreate] = useState(false)
   const [postText, setPostText] = useState('')
+  const [posts, setPosts] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [profile, setProfile] = useState(null)
+  const [error, setError] = useState('')
+  const user = session.user
 
   const menu = [
     { name: 'Home', icon: Home },
@@ -17,6 +86,39 @@ export default function App() {
     { name: 'Messages', icon: MessageCircle },
     { name: 'Profile', icon: User }
   ]
+
+  async function loadPosts() {
+    const { data, error } = await supabase
+      .from('posts')
+      .select('id, content, created_at, user_id, profiles(username)')
+      .order('created_at', { ascending: false })
+      .limit(50)
+    if (error) setError(error.message)
+    else setPosts(data || [])
+    setLoading(false)
+  }
+
+  useEffect(() => {
+    loadPosts()
+    supabase.from('profiles').select('*').eq('id', user.id).single()
+      .then(({ data }) => setProfile(data))
+  }, [])
+
+  async function createPost() {
+    setBusy(true); setError('')
+    const { error } = await supabase.from('posts').insert({ content: postText.trim() })
+    if (error) setError(error.message)
+    else { setPostText(''); setShowCreate(false); await loadPosts() }
+    setBusy(false)
+  }
+
+  async function deletePost(id) {
+    const { error } = await supabase.from('posts').delete().eq('id', id)
+    if (error) setError(error.message)
+    else setPosts(posts.filter((p) => p.id !== id))
+  }
+
+  const logout = () => supabase.auth.signOut()
 
   return (
     <div className="app">
@@ -35,10 +137,13 @@ export default function App() {
               <span>{name}</span>
             </button>
           ))}
-
           <button className="nav-item" onClick={() => setShowCreate(true)}>
             <PlusSquare size={21} />
             <span>Create Post</span>
+          </button>
+          <button className="nav-item" onClick={logout}>
+            <LogOut size={21} />
+            <span>Logout</span>
           </button>
         </nav>
 
@@ -53,25 +158,70 @@ export default function App() {
           </button>
         </header>
 
-        <section className="welcome">
-          <span className="eyebrow">YOUR SOCIAL SPACE</span>
-          <h1>Welcome to <span>VYRO.</span></h1>
-          <p>Discover people, share your moments and stay connected.</p>
-          <button className="primary-btn" onClick={() => setShowCreate(true)}>
-            <PlusSquare size={18} /> Create your first post
-          </button>
-        </section>
+        {error && <p className="error-text">{error}</p>}
 
-        <section className="feed-heading">
-          <h2>Your Feed</h2>
-          <span>Latest updates</span>
-        </section>
+        {active === 'Home' && (
+          <>
+            <section className="welcome">
+              <span className="eyebrow">YOUR SOCIAL SPACE</span>
+              <h1>Welcome{profile ? ', ' : ' to '}<span>{profile ? profile.username : 'VYRO'}.</span></h1>
+              <p>Discover people, share your moments and stay connected.</p>
+              <button className="primary-btn" onClick={() => setShowCreate(true)}>
+                <PlusSquare size={18} /> Create a post
+              </button>
+            </section>
 
-        <div className="empty-feed">
-          <div className="empty-icon"><Image size={28} /></div>
-          <h3>Your feed starts here</h3>
-          <p>When people share posts, they will appear here.</p>
-        </div>
+            <section className="feed-heading">
+              <h2>Your Feed</h2>
+              <span>Latest updates</span>
+            </section>
+
+            {loading ? (
+              <p className="muted">Loading...</p>
+            ) : posts.length === 0 ? (
+              <div className="empty-feed">
+                <div className="empty-icon"><Image size={28} /></div>
+                <h3>Your feed starts here</h3>
+                <p>When people share posts, they will appear here.</p>
+              </div>
+            ) : (
+              posts.map((p) => (
+                <article className="post-card" key={p.id}>
+                  <div className="post-head">
+                    <div className="avatar">{(p.profiles?.username || '?')[0].toUpperCase()}</div>
+                    <div className="post-meta">
+                      <strong>@{p.profiles?.username || 'user'}</strong>
+                      <span>{timeAgo(p.created_at)}</span>
+                    </div>
+                    {p.user_id === user.id && (
+                      <button className="icon-button" onClick={() => deletePost(p.id)} aria-label="Delete post">
+                        <Trash2 size={18} />
+                      </button>
+                    )}
+                  </div>
+                  <p className="post-text">{p.content}</p>
+                </article>
+              ))
+            )}
+          </>
+        )}
+
+        {active === 'Profile' && (
+          <section className="welcome">
+            <span className="eyebrow">YOUR PROFILE</span>
+            <h1>@{profile?.username || '...'}</h1>
+            <p>{user.email}</p>
+            <p>{posts.filter((p) => p.user_id === user.id).length} posts</p>
+            <button className="primary-btn" onClick={logout}><LogOut size={18} /> Logout</button>
+          </section>
+        )}
+
+        {active !== 'Home' && active !== 'Profile' && (
+          <div className="empty-feed">
+            <h3>{active}</h3>
+            <p>Yeh feature jaldi aa raha hai.</p>
+          </div>
+        )}
       </main>
 
       {showCreate && (
@@ -87,17 +237,10 @@ export default function App() {
               placeholder="What's happening?"
               value={postText}
               onChange={(e) => setPostText(e.target.value)}
+              maxLength={2000}
             />
-            <button
-              className="primary-btn full"
-              disabled={!postText.trim()}
-              onClick={() => {
-                alert('Backend connection will be added next!')
-                setShowCreate(false)
-                setPostText('')
-              }}
-            >
-              Share Post
+            <button className="primary-btn full" disabled={!postText.trim() || busy} onClick={createPost}>
+              {busy ? 'Posting...' : 'Share Post'}
             </button>
           </div>
         </div>
@@ -105,11 +248,8 @@ export default function App() {
 
       <nav className="mobile-nav">
         {menu.slice(0, 4).map(({ name, icon: Icon }) => (
-          <button
-            key={name}
-            onClick={() => setActive(name)}
-            className={active === name ? 'mobile-active' : ''}
-          >
+          <button key={name} onClick={() => setActive(name)}
+            className={active === name ? 'mobile-active' : ''}>
             <Icon size={21} />
           </button>
         ))}
@@ -118,4 +258,21 @@ export default function App() {
       </nav>
     </div>
   )
+}
+
+export default function App() {
+  const [session, setSession] = useState(null)
+  const [ready, setReady] = useState(false)
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session)
+      setReady(true)
+    })
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
+    return () => sub.subscription.unsubscribe()
+  }, [])
+
+  if (!ready) return null
+  return session ? <Main session={session} /> : <Auth />
 }
