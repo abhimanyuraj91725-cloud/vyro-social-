@@ -1,6 +1,4 @@
-
-          
-   import { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Home, Search, PlusSquare, User, MessageCircle,
   Compass, Bell, Image, X, LogOut, Trash2
@@ -13,6 +11,14 @@ function timeAgo(d) {
   if (s < 3600) return Math.floor(s / 60) + 'm ago'
   if (s < 86400) return Math.floor(s / 3600) + 'h ago'
   return Math.floor(s / 86400) + 'd ago'
+}
+
+function Avatar({ url, name, large }) {
+  return (
+    <div className={large ? 'avatar avatar-lg' : 'avatar'}>
+      {url ? <img src={url} alt="" /> : (name || '?')[0].toUpperCase()}
+    </div>
+  )
 }
 
 function Auth() {
@@ -34,7 +40,7 @@ function Auth() {
       if (error) setErr(error.message)
       else if (!data.session) setMsg('Account ban gaya! Email check karke confirm karein, phir login karein.')
     } else {
-      const { error } = await supabase.auth.signInWithPassword({ email, password }
+      const { error } = await supabase.auth.signInWithPassword({ email, password })
       if (error) setErr(error.message)
     }
     setBusy(false)
@@ -76,6 +82,10 @@ function Main({ session }) {
   const [busy, setBusy] = useState(false)
   const [profile, setProfile] = useState(null)
   const [error, setError] = useState('')
+  const [fullName, setFullName] = useState('')
+  const [bio, setBio] = useState('')
+  const [file, setFile] = useState(null)
+  const [profileMsg, setProfileMsg] = useState('')
   const user = session.user
 
   const menu = [
@@ -88,12 +98,12 @@ function Main({ session }) {
   ]
 
   async function loadPosts() {
-    const { data, error } = await supabase
+    const { data, error: err } = await supabase
       .from('posts')
-      .select('id, content, created_at, user_id, profiles(username)')
+      .select('id, content, created_at, user_id, profiles(username, avatar_url)')
       .order('created_at', { ascending: false })
       .limit(50)
-    if (error) setError(error.message)
+    if (err) setError(err.message)
     else setPosts(data || [])
     setLoading(false)
   }
@@ -104,21 +114,59 @@ function Main({ session }) {
       .then(({ data }) => setProfile(data))
   }, [])
 
+  useEffect(() => {
+    if (profile) {
+      setFullName(profile.full_name || '')
+      setBio(profile.bio || '')
+    }
+  }, [profile])
+
   async function createPost() {
     setBusy(true); setError('')
-    const { error } = await supabase.from('posts').insert({ content: postText.trim() })
-    if (error) setError(error.message)
+    const { error: err } = await supabase.from('posts').insert({ content: postText.trim(), user_id: user.id })
+    if (err) setError(err.message)
     else { setPostText(''); setShowCreate(false); await loadPosts() }
     setBusy(false)
   }
 
   async function deletePost(id) {
-    const { error } = await supabase.from('posts').delete().eq('id', id)
-    if (error) setError(error.message)
+    const { error: err } = await supabase.from('posts').delete().eq('id', id)
+    if (err) setError(err.message)
     else setPosts(posts.filter((p) => p.id !== id))
   }
 
+  async function saveProfile() {
+    setBusy(true); setError(''); setProfileMsg('')
+    let avatar_url = profile?.avatar_url || null
+    if (file) {
+      if (file.size > 2 * 1024 * 1024) {
+        setError('Photo 2MB se chhoti honi chahiye')
+        setBusy(false)
+        return
+      }
+      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase()
+      const path = user.id + '/' + Date.now() + '.' + ext
+      const { error: upErr } = await supabase.storage.from('avatars').upload(path, file, { contentType: file.type })
+      if (upErr) { setError(upErr.message); setBusy(false); return }
+      avatar_url = supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl
+    }
+    const { data, error: err } = await supabase
+      .from('profiles')
+      .update({ full_name: fullName.trim(), bio: bio.trim(), avatar_url })
+      .eq('id', user.id)
+      .select()
+      .single()
+    if (err) setError(err.message)
+    else {
+      setProfile(data); setFile(null)
+      setProfileMsg('Profile save ho gayi!')
+      loadPosts()
+    }
+    setBusy(false)
+  }
+
   const logout = () => supabase.auth.signOut()
+  const myPosts = posts.filter((p) => p.user_id === user.id).length
 
   return (
     <div className="app">
@@ -188,7 +236,7 @@ function Main({ session }) {
               posts.map((p) => (
                 <article className="post-card" key={p.id}>
                   <div className="post-head">
-                    <div className="avatar">{(p.profiles?.username || '?')[0].toUpperCase()}</div>
+                    <Avatar url={p.profiles?.avatar_url} name={p.profiles?.username} />
                     <div className="post-meta">
                       <strong>@{p.profiles?.username || 'user'}</strong>
                       <span>{timeAgo(p.created_at)}</span>
@@ -209,10 +257,31 @@ function Main({ session }) {
         {active === 'Profile' && (
           <section className="welcome">
             <span className="eyebrow">YOUR PROFILE</span>
-            <h1>@{profile?.username || '...'}</h1>
-            <p>{user.email}</p>
-            <p>{posts.filter((p) => p.user_id === user.id).length} posts</p>
-            <button className="primary-btn" onClick={logout}><LogOut size={18} /> Logout</button>
+            <div className="profile-top">
+              <Avatar large url={profile?.avatar_url} name={profile?.username} />
+              <div>
+                <h2>@{profile?.username || '...'}</h2>
+                <p className="muted">{user.email}</p>
+                <p className="muted">{myPosts} posts</p>
+              </div>
+            </div>
+            <div className="profile-form">
+              <label className="ghost-btn">
+                Photo badlein
+                <input type="file" accept="image/*" hidden
+                  onChange={(e) => setFile(e.target.files[0] || null)} />
+              </label>
+              {file && <p className="muted">{file.name}</p>}
+              <input className="field" placeholder="Full name" value={fullName}
+                onChange={(e) => setFullName(e.target.value)} maxLength={60} />
+              <textarea className="field" placeholder="Bio" rows={3} value={bio}
+                onChange={(e) => setBio(e.target.value)} maxLength={160} />
+              {profileMsg && <p className="ok-text">{profileMsg}</p>}
+              <button className="primary-btn" disabled={busy} onClick={saveProfile}>
+                {busy ? 'Saving...' : 'Save profile'}
+              </button>
+              <button className="ghost-btn" onClick={logout}>Logout</button>
+            </div>
           </section>
         )}
 
