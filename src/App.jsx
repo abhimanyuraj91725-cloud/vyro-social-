@@ -34,7 +34,7 @@ function Auth() {
       if (error) setErr(error.message)
       else if (!data.session) setMsg('Account ban gaya! Email check karke confirm karein, phir login karein.')
     } else {
-      const { error } = await supabase.auth.signInWithPassword({ email, password })
+      const { error } = await supabase.auth.signInWithPassword({ email, password }
       if (error) setErr(error.message)
     }
     setBusy(false)
